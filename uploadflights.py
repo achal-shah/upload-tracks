@@ -76,6 +76,7 @@ class PositionInformationDto:
 class FlightInformationDto:
     """Struct to capture flight information."""
     LastSeenTimestamp: datetime = datetime.min.replace(tzinfo=timezone.utc)
+    FirstSeenTimestamp: datetime = datetime.min.replace(tzinfo=timezone.utc)
     UploadedTime: datetime = datetime.min.replace(tzinfo=timezone.utc)
     ModeSCode: str = ""
     Location: str = ""
@@ -89,7 +90,7 @@ class FlightInformationDto:
             "Location": self.Location,
             "FlightNumber": self.FlightNumber,
             "Positions": [position.as_dict() for position in self.Positions] if self.Positions is not None else [],
-            "LastSeenTimestamp": self.LastSeenTimestamp.isoformat() if self.LastSeenTimestamp is not None else None,
+            "FirstSeenTimestamp": self.FirstSeenTimestamp.isoformat() if self.FirstSeenTimestamp is not None else None,
             "UploadedTime": self.UploadedTime.isoformat() if self.UploadedTime is not None else None
         }
         return my_fields
@@ -166,6 +167,8 @@ def populate_flight_info(flight_info: FlightInformationDto, flight_record, now):
                 return;
 
         flight_info.LastSeenTimestamp = position.Timestamp
+        if (flight_info.FirstSeenTimestamp == datetime.min.replace(tzinfo=timezone.utc)):
+            flight_info.FirstSeenTimestamp = position.Timestamp
         flight_info.Positions.append(position)
 
 
@@ -176,9 +179,9 @@ def upload_flight_records(upload_list, retries = 5):
     if (len(upload_list) > 0):
         for attempt in range(retries):
             try:
-                # resp = requests.post(function_uri, params={'code': function_key}, json=upload_list, headers={'Connection': 'close'})
-                # if (resp.status_code != 200):
-                #     print("Failure code" + str(resp.status_code))
+                resp = requests.post(function_uri, params={'code': function_key}, json=upload_list, headers={'Connection': 'close'})
+                if (resp.status_code != 200):
+                    print("Return code " + str(resp.status_code))
                 return None
             except Exception as e:
                 print("Attempt " + str(attempt + 1) + " Exception while sending " + json.dumps(upload_list))
