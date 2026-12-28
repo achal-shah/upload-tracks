@@ -179,7 +179,14 @@ def populate_flight_info(flight_info: FlightInformationDto, flight_record, now):
 
 def upload_flight_records(upload_list, retries = 5):
     if (len(upload_list) > 0):
-        access_token = get_token(tenant_id, client_id, client_secret, flights_api_client_id)
+        access_token = get_token()
+        if not access_token:
+            # Reset so the records will be processed the next time around
+            for fd in upload_list:
+                missed_flight = seen_flights.get(fd['ModeSCode'])
+                if missed_flight is not None:
+                    missed_flight.UploadedTime = datetime.min.replace(tzinfo=timezone.utc)
+            return None
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Connection": "close"
@@ -278,32 +285,35 @@ def handle_timer(request_uri):
     nextfire += data_retrieval_interval_seconds
     threading.Timer(nextfire - time.time(), handle_timer, [request_uri]).start()
 
-def get_token(tenant_id, client_id, client_secret, api_client_id):
+def get_token():
     """Acquire an access token using MSAL (client credentials flow)."""
     global msal_app
 
-    if msal_app is None:
-        authority = f"https://login.microsoftonline.com/{tenant_id}"
-        msal_app = msal.ConfidentialClientApplication(
-            client_id,
-            authority=authority,
-            client_credential=client_secret
-        )
+    try:
+        if msal_app is None:
+            authority = f"https://login.microsoftonline.com/{tenant_id}"
+            msal_app = msal.ConfidentialClientApplication(
+                client_id,
+                authority=authority,
+                client_credential=client_secret
+            )
 
-    scopes = [f"api://{api_client_id}/.default"]
+        scopes = [f"api://{flights_api_client_id}/.default"]
 
-    # acquire_token_for_client checks the MSAL token cache first and only calls
-    # Microsoft Entra ID on a cache miss (MSAL Python >= 1.23).
-    result = msal_app.acquire_token_for_client(scopes)
+        # acquire_token_for_client checks the MSAL token cache first and only calls
+        # Microsoft Entra ID on a cache miss (MSAL Python >= 1.23).
+        result = msal_app.acquire_token_for_client(scopes)
+    except Exception as e:
+        print(f"Exception while acquiring token: {e}")
+        return None
 
-    if not result:
-        print("No result while acquiring token.")
-    elif not result.get("access_token"):
+    if not result or not result.get("access_token"):
         print("Failed to acquire token.")
-        print(result.get("error_description"))
-        sys.exit(1)
-    else:
-        return result["access_token"]
+        if result:
+            print(result.get("error_description") or result.get("error"))
+        return None
+
+    return result["access_token"]
 
 def get_configuration(config_file):
     global device_id
