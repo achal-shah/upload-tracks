@@ -134,9 +134,9 @@ def cleanup_seen_flights(seen_flights):
 
     for item in remove_list:
         if item in seen_flights:
-            print("Removing flight " + item + " from seen flights")
+            # print("Removing flight " + item + " from seen flights")
             del seen_flights[item]
-        print("Seen flights count: " + str(len(seen_flights)))
+        # print("Seen flights count: " + str(len(seen_flights)))
 
 
 def populate_flight_info(flight_info: FlightInformationDto, flight_record, now):
@@ -203,7 +203,7 @@ def upload_flight_records(upload_list, retries = 5):
             #reset so the records will be processed the next time around
             for fd in upload_list:
                 missed_flight = next(f for f in seen_flights.values() if (f.FlightNumber == fd['FlightNumber']))
-                missed_flight.UploadedTime = None
+                missed_flight.UploadedTime = datetime.min.replace(tzinfo=timezone.utc)
         return None
 
 
@@ -244,8 +244,8 @@ def process_flight_records(flights):
             flight.UploadedTime = datetime.now(timezone.utc)
             upload_list.append(flight.to_dictionary())
             # print("Flight " + flight.FlightNumber + " has been uploaded at " + flight.UploadedTime.isoformat() + " with last seen timestamp of " + flight.LastSeenTimestamp.isoformat())
-            for position in flight.Positions:
-                print("Timestamp: " + position.Timestamp.isoformat() + " Lat: " + str(position.Latitude) + " Lon: " + str(position.Longitude) + " Alt: " + str(position.Altitude) + " Heading: " + str(position.Heading))
+            # for position in flight.Positions:
+            #     print("Timestamp: " + position.Timestamp.isoformat() + " Lat: " + str(position.Latitude) + " Lon: " + str(position.Longitude) + " Alt: " + str(position.Altitude) + " Heading: " + str(position.Heading))
     
     # Upload
     if (len(upload_list) > 0):
