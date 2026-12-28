@@ -55,6 +55,7 @@ done = False
 done_event = threading.Event()
 seen_flights = {}
 device_client: None
+msal_app = None
 
 @dataclass
 class PositionInformationDto:
@@ -279,26 +280,25 @@ def handle_timer(request_uri):
 
 def get_token(tenant_id, client_id, client_secret, api_client_id):
     """Acquire an access token using MSAL (client credentials flow)."""
+    global msal_app
 
-    authority = f"https://login.microsoftonline.com/{tenant_id}"
+    if msal_app is None:
+        authority = f"https://login.microsoftonline.com/{tenant_id}"
+        msal_app = msal.ConfidentialClientApplication(
+            client_id,
+            authority=authority,
+            client_credential=client_secret
+        )
+
     scopes = [f"api://{api_client_id}/.default"]
 
-    app = msal.ConfidentialClientApplication(
-        client_id,
-        authority=authority,
-        client_credential=client_secret
-    )
-
-    # Try cache first
-    result = app.acquire_token_silent(scopes, account=None)
-
-    # Fallback to client credentials
-    if not result:
-        result = app.acquire_token_for_client(scopes)
+    # acquire_token_for_client checks the MSAL token cache first and only calls
+    # Microsoft Entra ID on a cache miss (MSAL Python >= 1.23).
+    result = msal_app.acquire_token_for_client(scopes)
 
     if not result:
         print("No result while acquiring token.")
-    elif not result["access_token"]:
+    elif not result.get("access_token"):
         print("Failed to acquire token.")
         print(result.get("error_description"))
         sys.exit(1)
