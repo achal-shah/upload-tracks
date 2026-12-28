@@ -25,6 +25,7 @@ SOFTWARE.
 import configparser
 import json
 import math
+import msal
 import signal
 import sys
 import requests
@@ -33,7 +34,7 @@ import time
 
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Dict, Any
 
 # Configuration parameters
 device_id: int
@@ -41,10 +42,12 @@ target_host: str
 data_retrieval_interval_seconds: float
 data_cleanup_interval_minutes: int
 plane_out_of_sight_interval_seconds: int
-device_connection_string: str
 function_uri: str
-function_key: str
 mode_rest: bool
+tenant_id: str
+client_id: str
+client_secret: str
+flights_api_client_id: str
 
 # Globals
 nextfire = time.time()
@@ -174,13 +177,16 @@ def populate_flight_info(flight_info: FlightInformationDto, flight_record, now):
 
 
 def upload_flight_records(upload_list, retries = 5):
-    global device_client
-
     if (len(upload_list) > 0):
+        access_token = get_token(tenant_id, client_id, client_secret, flights_api_client_id)
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Connection": "close"
+        } 
         for attempt in range(retries):
             try:
-                resp = requests.post(function_uri, params={'code': function_key}, json=upload_list, headers={'Connection': 'close'})
-                if (resp.status_code != 200):
+                resp = requests.post(function_uri, json=upload_list, headers=headers)
+                if (resp.status_code != 200 and resp.status_code != 201):
                     print("Return code " + str(resp.status_code))
                 return None
             except Exception as e:
@@ -190,7 +196,7 @@ def upload_flight_records(upload_list, retries = 5):
         # Final attempt with a fresh session
         try:
             s = requests.Session()
-            return s.post(function_uri, params={'code': function_key}, json=upload_list, headers={'Connection': 'close'})
+            return s.post(function_uri, json=upload_list, headers=headers)
         except Exception as e:
             print("Exception while sending " + json.dumps(upload_list))
             print(e)
@@ -237,7 +243,7 @@ def process_flight_records(flights):
         datetime.now(timezone.utc) > (flight.LastSeenTimestamp + timedelta(seconds=plane_out_of_sight_interval_seconds))):
             flight.UploadedTime = datetime.now(timezone.utc)
             upload_list.append(flight.to_dictionary())
-            print("Flight " + flight.FlightNumber + " has been uploaded at " + flight.UploadedTime.isoformat() + " with last seen timestamp of " + flight.LastSeenTimestamp.isoformat())
+            # print("Flight " + flight.FlightNumber + " has been uploaded at " + flight.UploadedTime.isoformat() + " with last seen timestamp of " + flight.LastSeenTimestamp.isoformat())
             for position in flight.Positions:
                 print("Timestamp: " + position.Timestamp.isoformat() + " Lat: " + str(position.Latitude) + " Lon: " + str(position.Longitude) + " Alt: " + str(position.Altitude) + " Heading: " + str(position.Heading))
     
@@ -271,16 +277,46 @@ def handle_timer(request_uri):
     nextfire += data_retrieval_interval_seconds
     threading.Timer(nextfire - time.time(), handle_timer, [request_uri]).start()
 
+def get_token(tenant_id, client_id, client_secret, api_client_id):
+    """Acquire an access token using MSAL (client credentials flow)."""
+
+    authority = f"https://login.microsoftonline.com/{tenant_id}"
+    scopes = [f"api://{api_client_id}/.default"]
+
+    app = msal.ConfidentialClientApplication(
+        client_id,
+        authority=authority,
+        client_credential=client_secret
+    )
+
+    # Try cache first
+    result = app.acquire_token_silent(scopes, account=None)
+
+    # Fallback to client credentials
+    if not result:
+        result = app.acquire_token_for_client(scopes)
+
+    if not result:
+        print("No result while acquiring token.")
+    elif not result["access_token"]:
+        print("Failed to acquire token.")
+        print(result.get("error_description"))
+        sys.exit(1)
+    else:
+        return result["access_token"]
+
 def get_configuration(config_file):
     global device_id
     global target_host
     global data_retrieval_interval_seconds
     global data_cleanup_interval_minutes
     global plane_out_of_sight_interval_seconds
-    global device_connection_string
     global function_uri
-    global function_key
     global mode_rest
+    global tenant_id
+    global client_id
+    global client_secret
+    global flights_api_client_id
 
     config = configparser.ConfigParser()
     config.read(config_file)
@@ -290,9 +326,11 @@ def get_configuration(config_file):
     data_cleanup_interval_minutes = int(config['DEFAULT']['DataCleanupIntervalMinutes'])
     plane_out_of_sight_interval_seconds = int(config['DEFAULT']['PlaneOutOfSightIntervalSeconds'])
     device_id = int(config['DEVICE']['DeviceId'])
-    device_connection_string = config['DEVICE']['DeviceConnectionString']
     function_uri = config['REST']['FunctionUri']
-    function_key = config['REST']['FunctionKey']
+    tenant_id = config['REST']['TenantId']
+    client_id = config['REST']['ClientId']
+    client_secret = config['REST']['ClientSecret']
+    flights_api_client_id = config['REST']['FlightsApiClientId']
 
 def main():
     global done_event
