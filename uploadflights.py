@@ -44,6 +44,7 @@ data_cleanup_interval_minutes: int
 plane_out_of_sight_interval_seconds: int
 function_uri: str
 mode_rest: bool
+use_auth: bool = True
 tenant_id: str
 client_id: str
 client_secret: str
@@ -55,6 +56,7 @@ done = False
 done_event = threading.Event()
 seen_flights = {}
 device_client: None
+msal_app = None
 
 @dataclass
 class PositionInformationDto:
@@ -178,11 +180,19 @@ def populate_flight_info(flight_info: FlightInformationDto, flight_record, now):
 
 def upload_flight_records(upload_list, retries = 5):
     if (len(upload_list) > 0):
-        access_token = get_token(tenant_id, client_id, client_secret, flights_api_client_id)
         headers = {
-            "Authorization": f"Bearer {access_token}",
             "Connection": "close"
-        } 
+        }
+        if use_auth:
+            access_token = get_token()
+            if not access_token:
+                # Reset so the records will be processed the next time around
+                for fd in upload_list:
+                    missed_flight = seen_flights.get(fd['ModeSCode'])
+                    if missed_flight is not None:
+                        missed_flight.UploadedTime = datetime.min.replace(tzinfo=timezone.utc)
+                return None
+            headers["Authorization"] = f"Bearer {access_token}"
         for attempt in range(retries):
             try:
                 resp = requests.post(function_uri, json=upload_list, headers=headers)
@@ -277,33 +287,35 @@ def handle_timer(request_uri):
     nextfire += data_retrieval_interval_seconds
     threading.Timer(nextfire - time.time(), handle_timer, [request_uri]).start()
 
-def get_token(tenant_id, client_id, client_secret, api_client_id):
+def get_token():
     """Acquire an access token using MSAL (client credentials flow)."""
+    global msal_app
 
-    authority = f"https://login.microsoftonline.com/{tenant_id}"
-    scopes = [f"api://{api_client_id}/.default"]
+    try:
+        if msal_app is None:
+            authority = f"https://login.microsoftonline.com/{tenant_id}"
+            msal_app = msal.ConfidentialClientApplication(
+                client_id,
+                authority=authority,
+                client_credential=client_secret
+            )
 
-    app = msal.ConfidentialClientApplication(
-        client_id,
-        authority=authority,
-        client_credential=client_secret
-    )
+        scopes = [f"api://{flights_api_client_id}/.default"]
 
-    # Try cache first
-    result = app.acquire_token_silent(scopes, account=None)
+        # acquire_token_for_client checks the MSAL token cache first and only calls
+        # Microsoft Entra ID on a cache miss (MSAL Python >= 1.23).
+        result = msal_app.acquire_token_for_client(scopes)
+    except Exception as e:
+        print(f"Exception while acquiring token: {e}")
+        return None
 
-    # Fallback to client credentials
-    if not result:
-        result = app.acquire_token_for_client(scopes)
-
-    if not result:
-        print("No result while acquiring token.")
-    elif not result["access_token"]:
+    if not result or not result.get("access_token"):
         print("Failed to acquire token.")
-        print(result.get("error_description"))
-        sys.exit(1)
-    else:
-        return result["access_token"]
+        if result:
+            print(result.get("error_description") or result.get("error"))
+        return None
+
+    return result["access_token"]
 
 def get_configuration(config_file):
     global device_id
@@ -313,6 +325,7 @@ def get_configuration(config_file):
     global plane_out_of_sight_interval_seconds
     global function_uri
     global mode_rest
+    global use_auth
     global tenant_id
     global client_id
     global client_secret
@@ -327,10 +340,12 @@ def get_configuration(config_file):
     plane_out_of_sight_interval_seconds = int(config['DEFAULT']['PlaneOutOfSightIntervalSeconds'])
     device_id = int(config['DEVICE']['DeviceId'])
     function_uri = config['REST']['FunctionUri']
-    tenant_id = config['REST']['TenantId']
-    client_id = config['REST']['ClientId']
-    client_secret = config['REST']['ClientSecret']
-    flights_api_client_id = config['REST']['FlightsApiClientId']
+    use_auth = config['REST'].getboolean('UseAuth', fallback=True)
+    if use_auth:
+        tenant_id = config['REST']['TenantId']
+        client_id = config['REST']['ClientId']
+        client_secret = config['REST']['ClientSecret']
+        flights_api_client_id = config['REST']['FlightsApiClientId']
 
 def main():
     global done_event
