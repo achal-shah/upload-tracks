@@ -44,6 +44,7 @@ data_cleanup_interval_minutes: int
 plane_out_of_sight_interval_seconds: int
 function_uri: str
 mode_rest: bool
+use_auth: bool = True
 tenant_id: str
 client_id: str
 client_secret: str
@@ -179,18 +180,19 @@ def populate_flight_info(flight_info: FlightInformationDto, flight_record, now):
 
 def upload_flight_records(upload_list, retries = 5):
     if (len(upload_list) > 0):
-        access_token = get_token()
-        if not access_token:
-            # Reset so the records will be processed the next time around
-            for fd in upload_list:
-                missed_flight = seen_flights.get(fd['ModeSCode'])
-                if missed_flight is not None:
-                    missed_flight.UploadedTime = datetime.min.replace(tzinfo=timezone.utc)
-            return None
         headers = {
-            "Authorization": f"Bearer {access_token}",
             "Connection": "close"
-        } 
+        }
+        if use_auth:
+            access_token = get_token()
+            if not access_token:
+                # Reset so the records will be processed the next time around
+                for fd in upload_list:
+                    missed_flight = seen_flights.get(fd['ModeSCode'])
+                    if missed_flight is not None:
+                        missed_flight.UploadedTime = datetime.min.replace(tzinfo=timezone.utc)
+                return None
+            headers["Authorization"] = f"Bearer {access_token}"
         for attempt in range(retries):
             try:
                 resp = requests.post(function_uri, json=upload_list, headers=headers)
@@ -323,6 +325,7 @@ def get_configuration(config_file):
     global plane_out_of_sight_interval_seconds
     global function_uri
     global mode_rest
+    global use_auth
     global tenant_id
     global client_id
     global client_secret
@@ -337,10 +340,12 @@ def get_configuration(config_file):
     plane_out_of_sight_interval_seconds = int(config['DEFAULT']['PlaneOutOfSightIntervalSeconds'])
     device_id = int(config['DEVICE']['DeviceId'])
     function_uri = config['REST']['FunctionUri']
-    tenant_id = config['REST']['TenantId']
-    client_id = config['REST']['ClientId']
-    client_secret = config['REST']['ClientSecret']
-    flights_api_client_id = config['REST']['FlightsApiClientId']
+    use_auth = config['REST'].getboolean('UseAuth', fallback=True)
+    if use_auth:
+        tenant_id = config['REST']['TenantId']
+        client_id = config['REST']['ClientId']
+        client_secret = config['REST']['ClientSecret']
+        flights_api_client_id = config['REST']['FlightsApiClientId']
 
 def main():
     global done_event
