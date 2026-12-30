@@ -196,7 +196,7 @@ def upload_flight_records(upload_list, retries = 5):
         for attempt in range(retries):
             try:
                 resp = requests.post(function_uri, json=upload_list, headers=headers)
-                if (resp.status_code != 200 and resp.status_code != 201):
+                if (resp.status_code != 200 and resp.status_code != 202 and resp.status_code != 201):
                     print("Return code " + str(resp.status_code))
                 return None
             except Exception as e:
